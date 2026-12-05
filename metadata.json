@@ -1,0 +1,8 @@
+{
+  "name": "Crown & Square — Live Multiplayer Chess",
+  "description": "Play live WebSocket multiplayer chess with shareable room codes, a Chess.com-inspired board, and customizable board themes and piece sets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
