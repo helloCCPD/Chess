@@ -169,3 +169,97 @@ test('RoomManager handles draw offers, resignation, reconnects, and clock timeou
   assert.equal(timeouts[0].status, 'timeout');
   assert.equal(timeouts[0].winner, 'w');
 });
+
+test('RoomManager handles two-player chat, spectator restriction, idempotency, and preserves chat on rematch', () => {
+  const manager = new RoomManager();
+  const p1 = manager.createRoom({
+    playerName: 'Alice',
+    preferredColor: 'w',
+    timeControl: 'untimed',
+    now: 1000,
+  });
+  const p2Res = manager.joinRoom({
+    code: p1.code,
+    playerName: 'Bob',
+    now: 1100,
+  });
+  assert.equal(p2Res.ok, true);
+  if (!p2Res.ok) return;
+  const p2 = p2Res.data;
+
+  const specRes = manager.joinRoom({
+    code: p1.code,
+    playerName: 'Spectator',
+    now: 1200,
+  });
+  assert.equal(specRes.ok, true);
+  if (!specRes.ok) return;
+  const spec = specRes.data;
+
+  // Empty chat rejected
+  const emptyRes = manager.sendChat({
+    code: p1.code,
+    playerToken: p1.playerToken,
+    text: '   ',
+    now: 1300,
+  });
+  assert.equal(emptyRes.ok, false);
+
+  // Spectator chat rejected
+  const specChat = manager.sendChat({
+    code: p1.code,
+    playerToken: spec.playerToken,
+    text: 'Can I talk?',
+    now: 1350,
+  });
+  assert.equal(specChat.ok, false);
+
+  // White sends message with clientMsgId (idempotent)
+  const msg1 = manager.sendChat({
+    code: p1.code,
+    playerToken: p1.playerToken,
+    text: '  Good luck!  ',
+    clientMsgId: 'msg-1',
+    now: 1400,
+  });
+  assert.equal(msg1.ok, true);
+  if (!msg1.ok) return;
+  assert.equal(msg1.data.chat.length, 1);
+  assert.equal(msg1.data.chat[0].text, 'Good luck!');
+  assert.equal(msg1.data.chat[0].senderName, 'Alice');
+  assert.equal(msg1.data.chat[0].senderRole, 'w');
+
+  // Duplicate clientMsgId does not duplicate message
+  const dup = manager.sendChat({
+    code: p1.code,
+    playerToken: p1.playerToken,
+    text: 'Good luck!',
+    clientMsgId: 'msg-1',
+    now: 1450,
+  });
+  assert.equal(dup.ok, true);
+  if (dup.ok) assert.equal(dup.data.chat.length, 1);
+
+  // Black replies
+  const msg2 = manager.sendChat({
+    code: p1.code,
+    playerToken: p2.playerToken,
+    text: 'Thanks, have fun!',
+    clientMsgId: 'msg-2',
+    now: 1500,
+  });
+  assert.equal(msg2.ok, true);
+  if (!msg2.ok) return;
+  assert.equal(msg2.data.chat.length, 2);
+  assert.equal(msg2.data.chat[1].senderRole, 'b');
+
+  // Chat history persists across resign + rematch
+  assert.equal(manager.resign(p1.code, p1.playerToken, 1600).ok, true);
+  assert.equal(manager.requestRematch(p1.code, p1.playerToken, 1700).ok, true);
+  const rematch = manager.requestRematch(p1.code, p2.playerToken, 1800);
+  assert.equal(rematch.ok, true);
+  if (rematch.ok) {
+    assert.equal(rematch.data.status, 'playing');
+    assert.equal(rematch.data.chat.length, 2);
+  }
+});
