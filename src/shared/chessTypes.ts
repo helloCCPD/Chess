@@ -155,6 +155,14 @@ export interface PlayerSeat {
   connected: boolean;
 }
 
+export interface ChatMessage {
+  id: string;
+  senderName: string;
+  senderRole: PlayerColor;
+  text: string;
+  timestamp: number;
+}
+
 export interface RoomSnapshot {
   code: string;
   fen: string;
@@ -163,6 +171,7 @@ export interface RoomSnapshot {
   winner: PlayerColor | null;
   endReason: string | null;
   moves: MoveRecord[];
+  chat: ChatMessage[];
   white: PlayerSeat | null;
   black: PlayerSeat | null;
   spectatorCount: number;
@@ -197,6 +206,12 @@ export type ClientWsMessage =
       from: string;
       to: string;
       promotion?: PromotionPiece;
+    }
+  | {
+      type: 'room:chat';
+      code: string;
+      text: string;
+      clientMsgId?: string;
     }
   | {
       type: 'room:resign';
