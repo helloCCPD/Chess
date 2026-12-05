@@ -50,6 +50,7 @@ import {
 } from './shared/stockfishUci';
 import { StockfishWorkerEngine } from './utils/stockfishEngine';
 import { BoardCustomizer } from './components/BoardCustomizer';
+import { ChatPanel } from './components/ChatPanel';
 import { LobbyScreen } from './components/LobbyScreen';
 import { GameOverModal } from './components/GameOverModal';
 
@@ -124,6 +125,8 @@ export default function App() {
   const [confirmResign, setConfirmResign] = useState(false);
   const [gameOverDismissed, setGameOverDismissed] = useState(false);
   const [clockNow, setClockNow] = useState(() => Date.now());
+  const [sidebarTab, setSidebarTab] = useState<'moves' | 'chat'>('moves');
+  const [seenChatCount, setSeenChatCount] = useState(0);
 
   const prevPlyCountRef = useRef<number>(0);
   const prevStatusRef = useRef<string>('waiting');
@@ -205,6 +208,8 @@ export default function App() {
           setViewPly(null);
           setConfirmResign(false);
           setGameOverDismissed(false);
+          setSidebarTab('moves');
+          setSeenChatCount(msg.state.chat.length);
           setMode('room');
           prevPlyCountRef.current = msg.state.moves.length;
           prevStatusRef.current = msg.state.status;
@@ -304,6 +309,13 @@ export default function App() {
     prevStatusRef.current = roomState.status;
   }, [mode, roomState, customization.soundEnabled]);
 
+  // Clear unread chat count whenever the user views the Chat tab
+  useEffect(() => {
+    if (mode === 'room' && sidebarTab === 'chat' && roomState) {
+      setSeenChatCount(roomState.chat.length);
+    }
+  }, [mode, sidebarTab, roomState?.chat.length]);
+
   // Sync document.body.dataset.state for testability
   const activeStatus = mode === 'lobby' ? 'lobby' : mode === 'room' ? roomState?.status ?? 'waiting' : localGame.status;
   const isGameOver = ['checkmate', 'stalemate', 'draw', 'resigned', 'timeout'].includes(activeStatus);
@@ -386,6 +398,8 @@ export default function App() {
     setViewPly(null);
     setConfirmResign(false);
     setGameOverDismissed(false);
+    setSidebarTab('moves');
+    setSeenChatCount(0);
     setMode('lobby');
     const url = new URL(window.location.href);
     url.searchParams.delete('room');
@@ -1093,34 +1107,97 @@ export default function App() {
                 </div>
               )}
 
-              {/* History Review Alert */}
-              {isReviewingHistory && (
-                <div className="px-4 py-2 bg-[#36332D] border-b border-white/10 flex items-center justify-between gap-2">
-                  <span className="text-xs text-[#D6C378]">
-                    Viewing move {viewPly} of {activeMoves.length}
-                  </span>
+              {/* Room Panel Tabs: Moves vs Chat */}
+              {mode === 'room' && (
+                <div
+                  role="tablist"
+                  aria-label="Match sidebar view"
+                  className="grid grid-cols-2 border-b border-white/10 bg-[#211F1C]"
+                >
                   <button
                     type="button"
-                    onClick={() => setViewPly(null)}
-                    className="text-xs font-semibold text-white underline hover:text-[#81B64C] whitespace-nowrap"
+                    role="tab"
+                    aria-selected={sidebarTab === 'moves'}
+                    onClick={() => setSidebarTab('moves')}
+                    className={`py-2 px-3 text-xs font-semibold transition-colors whitespace-nowrap border-b-2 ${
+                      sidebarTab === 'moves'
+                        ? 'border-[#81B64C] text-white bg-[#262421]'
+                        : 'border-transparent text-[#9E9B97] hover:text-white'
+                    }`}
                   >
-                    Return to Live
+                    Moves
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sidebarTab === 'chat'}
+                    onClick={() => {
+                      setSidebarTab('chat');
+                      if (roomState) setSeenChatCount(roomState.chat.length);
+                    }}
+                    className={`py-2 px-3 text-xs font-semibold transition-colors whitespace-nowrap border-b-2 ${
+                      sidebarTab === 'chat'
+                        ? 'border-[#81B64C] text-white bg-[#262421]'
+                        : 'border-transparent text-[#9E9B97] hover:text-white'
+                    }`}
+                  >
+                    {roomState && roomState.chat.length > seenChatCount
+                      ? `Chat · ${roomState.chat.length - seenChatCount}`
+                      : 'Chat'}
                   </button>
                 </div>
               )}
 
-              <MoveListPanel
-                moves={activeMoves}
-                viewPly={viewPly}
-                onSelectPly={setViewPly}
-                onCopyFen={() =>
-                  copyText(displayedFen, () => {
-                    setCopiedFen(true);
-                    setTimeout(() => setCopiedFen(false), 1600);
-                  })
-                }
-                copiedFen={copiedFen}
-              />
+              {mode === 'room' && sidebarTab === 'chat' ? (
+                <ChatPanel
+                  messages={roomState?.chat ?? []}
+                  role={roomRole}
+                  onSend={(text) => {
+                    if (!roomState) return;
+                    const clientMsgId =
+                      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                        ? crypto.randomUUID()
+                        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+                    sendWs({
+                      type: 'room:chat',
+                      code: roomState.code,
+                      text,
+                      clientMsgId,
+                    });
+                  }}
+                />
+              ) : (
+                <>
+                  {/* History Review Alert */}
+                  {isReviewingHistory && (
+                    <div className="px-4 py-2 bg-[#36332D] border-b border-white/10 flex items-center justify-between gap-2">
+                      <span className="text-xs text-[#D6C378]">
+                        Viewing move {viewPly} of {activeMoves.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setViewPly(null)}
+                        className="text-xs font-semibold text-white underline hover:text-[#81B64C] whitespace-nowrap"
+                      >
+                        Return to Live
+                      </button>
+                    </div>
+                  )}
+
+                  <MoveListPanel
+                    moves={activeMoves}
+                    viewPly={viewPly}
+                    onSelectPly={setViewPly}
+                    onCopyFen={() =>
+                      copyText(displayedFen, () => {
+                        setCopiedFen(true);
+                        setTimeout(() => setCopiedFen(false), 1600);
+                      })
+                    }
+                    copiedFen={copiedFen}
+                  />
+                </>
+              )}
 
               {/* Bottom Action Bar */}
               <div className="p-3 border-t border-white/10 bg-[#211F1C] flex items-center justify-between gap-2">
