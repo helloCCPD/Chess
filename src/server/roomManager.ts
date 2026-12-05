@@ -2,6 +2,7 @@ import { Chess } from 'chess.js';
 import { randomUUID } from 'node:crypto';
 import {
   TIME_CONTROLS,
+  type ChatMessage,
   type GameOutcomeStatus,
   type MoveRecord,
   type PlayerColor,
@@ -26,6 +27,7 @@ interface InternalRoom {
   winner: PlayerColor | null;
   endReason: string | null;
   moves: MoveRecord[];
+  chat: ChatMessage[];
   white: SeatHolder | null;
   black: SeatHolder | null;
   spectators: Set<string>;
@@ -113,6 +115,7 @@ export class RoomManager {
       winner: null,
       endReason: null,
       moves: [],
+      chat: [],
       white: assignedColor === 'w' ? seat : null,
       black: assignedColor === 'b' ? seat : null,
       spectators: new Set(),
@@ -417,6 +420,49 @@ export class RoomManager {
     return { ok: true, data: this.toSnapshot(room, now) };
   }
 
+  public sendChat(params: {
+    code: string;
+    playerToken: string;
+    text: string;
+    clientMsgId?: string;
+    now?: number;
+  }): ActionResult<RoomSnapshot> {
+    const now = params.now ?? Date.now();
+    const room = this.rooms.get(normalizeRoomCode(params.code));
+    if (!room) return { ok: false, error: 'Room not found.' };
+
+    const role = this.getSeatRole(room, params.playerToken);
+    if (!role) {
+      return { ok: false, error: 'Spectators cannot send chat messages.' };
+    }
+
+    const cleaned = params.text.replace(/\s+/g, ' ').trim().slice(0, 280);
+    if (!cleaned) {
+      return { ok: false, error: 'Message cannot be empty.' };
+    }
+
+    const msgId = params.clientMsgId?.trim() || randomUUID();
+    if (room.chat.some((m) => m.id === msgId)) {
+      return { ok: true, data: this.toSnapshot(room, now) };
+    }
+
+    const senderSeat = role === 'w' ? room.white : room.black;
+    room.chat.push({
+      id: msgId,
+      senderName: senderSeat?.name ?? (role === 'w' ? 'White' : 'Black'),
+      senderRole: role,
+      text: cleaned,
+      timestamp: now,
+    });
+
+    if (room.chat.length > 100) {
+      room.chat.splice(0, room.chat.length - 100);
+    }
+
+    room.updatedAt = now;
+    return { ok: true, data: this.toSnapshot(room, now) };
+  }
+
   public requestRematch(code: string, playerToken: string, now: number = Date.now()): ActionResult<RoomSnapshot> {
     const room = this.rooms.get(normalizeRoomCode(code));
     if (!room) return { ok: false, error: 'Room not found.' };
@@ -533,6 +579,7 @@ export class RoomManager {
       winner: room.winner,
       endReason: room.endReason,
       moves: room.moves,
+      chat: room.chat,
       white: room.white ? { name: room.white.name, connected: room.white.connected } : null,
       black: room.black ? { name: room.black.name, connected: room.black.connected } : null,
       spectatorCount: room.spectators.size,
