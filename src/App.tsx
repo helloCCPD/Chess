@@ -35,9 +35,11 @@ import {
   loadCustomization,
   loadPlayerName,
   loadRoomSession,
+  loadVariantSession,
   saveCustomization,
   savePlayerName,
   saveRoomSession,
+  saveVariantSession,
 } from './utils/storage';
 import { chessSound } from './utils/sound';
 import { ChessBoard } from './components/ChessBoard';
@@ -53,8 +55,17 @@ import { BoardCustomizer } from './components/BoardCustomizer';
 import { ChatPanel } from './components/ChatPanel';
 import { LobbyScreen } from './components/LobbyScreen';
 import { GameOverModal } from './components/GameOverModal';
+import { VariantArena } from './components/variants/VariantArena';
+import type {
+  ChessVariantId,
+  VariantClientWsMessage,
+  VariantOpponentMode,
+  VariantRoomRole,
+  VariantRoomSnapshot,
+  VariantServerWsMessage,
+} from './variants/variantTypes';
 
-type AppMode = 'lobby' | 'room' | 'local' | 'ai';
+type AppMode = 'lobby' | 'room' | 'local' | 'ai' | 'variant';
 
 interface LocalGameState {
   chess: Chess;
@@ -95,7 +106,7 @@ export default function App() {
 
   // WebSocket state
   const wsRef = useRef<WebSocket | null>(null);
-  const pendingQueueRef = useRef<ClientWsMessage[]>([]);
+  const pendingQueueRef = useRef<(ClientWsMessage | VariantClientWsMessage)[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
   const [roomState, setRoomState] = useState<RoomSnapshot | null>(null);
   const [roomRole, setRoomRole] = useState<RoomRole>('w');
@@ -128,6 +139,17 @@ export default function App() {
   const [sidebarTab, setSidebarTab] = useState<'moves' | 'chat'>('moves');
   const [seenChatCount, setSeenChatCount] = useState(0);
 
+  // Chess Variants mode state (completely separate from standard chess)
+  const [activeVariantId, setActiveVariantId] = useState<ChessVariantId>('four_player');
+  const [variantOpponentMode, setVariantOpponentMode] = useState<VariantOpponentMode>('online');
+  const [variantHumanColor, setVariantHumanColor] = useState<PlayerColor>('w');
+  const [variantRoom, setVariantRoom] = useState<VariantRoomSnapshot | null>(null);
+  const [variantRole, setVariantRole] = useState<VariantRoomRole>('w');
+  const [variantToken, setVariantToken] = useState<string>(
+    () => loadVariantSession()?.playerToken ?? ''
+  );
+  const [variantError, setVariantError] = useState<string | null>(null);
+
   const prevPlyCountRef = useRef<number>(0);
   const prevStatusRef = useRef<string>('waiting');
 
@@ -141,7 +163,7 @@ export default function App() {
     savePlayerName(name);
   }, []);
 
-  const sendWs = useCallback((msg: ClientWsMessage) => {
+  const sendWs = useCallback((msg: ClientWsMessage | VariantClientWsMessage) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg));
@@ -172,16 +194,22 @@ export default function App() {
         // Auto-join from ?room=CODE if first load
         const urlRoom = new URLSearchParams(window.location.search).get('room');
         const storedSession = loadRoomSession();
-        if (urlRoom && !roomState) {
+        const storedVariantSession = loadVariantSession();
+        if (urlRoom && !roomState && !variantRoom) {
           const clean = normalizeRoomCode(urlRoom);
           if (clean.length >= 4) {
+            const matchingToken =
+              storedSession?.code === clean
+                ? storedSession.playerToken
+                : storedVariantSession?.code === clean
+                ? storedVariantSession.playerToken
+                : undefined;
             ws.send(
               JSON.stringify({
                 type: 'room:join',
                 code: clean,
                 playerName: loadPlayerName() || 'Guest',
-                playerToken:
-                  storedSession?.code === clean ? storedSession.playerToken : undefined,
+                playerToken: matchingToken,
               } satisfies ClientWsMessage)
             );
           }
@@ -189,9 +217,9 @@ export default function App() {
       };
 
       ws.onmessage = (event) => {
-        let msg: ServerWsMessage;
+        let msg: ServerWsMessage | VariantServerWsMessage;
         try {
-          msg = JSON.parse(String(event.data)) as ServerWsMessage;
+          msg = JSON.parse(String(event.data)) as ServerWsMessage | VariantServerWsMessage;
         } catch {
           return;
         }
@@ -232,6 +260,31 @@ export default function App() {
           setIsBusy(false);
           setLobbyError(msg.message);
           setRoomError(msg.message);
+        } else if (msg.type === 'variant:joined') {
+          setIsBusy(false);
+          setLobbyError(null);
+          setVariantError(null);
+          setVariantRoom(msg.state);
+          setVariantRole(msg.role);
+          setVariantToken(msg.playerToken);
+          saveVariantSession({ code: msg.code, playerToken: msg.playerToken });
+          setActiveVariantId(msg.state.variant);
+          setVariantOpponentMode('online');
+          setVariantHumanColor(msg.role === 'b' ? 'b' : 'w');
+          setShowCustomizer(false);
+          setMode('variant');
+
+          const url = new URL(window.location.href);
+          url.searchParams.set('room', msg.code);
+          url.searchParams.delete('autostart');
+          window.history.replaceState({}, '', url.toString());
+        } else if (msg.type === 'variant:state') {
+          setVariantRoom(msg.state);
+          setVariantError(null);
+        } else if (msg.type === 'variant:error') {
+          setIsBusy(false);
+          setLobbyError(msg.message);
+          setVariantError(msg.message);
         }
       };
 
@@ -260,6 +313,19 @@ export default function App() {
         code: roomState.code,
         playerName: playerName || 'Player',
         playerToken,
+      });
+    } else if (
+      wsConnected &&
+      mode === 'variant' &&
+      variantOpponentMode === 'online' &&
+      variantRoom?.code &&
+      variantToken
+    ) {
+      sendWs({
+        type: 'variant:join',
+        code: variantRoom.code,
+        playerName: playerName || 'Player',
+        playerToken: variantToken,
       });
     }
     // Only trigger when wsConnected flips back to true while in a room
@@ -348,11 +414,17 @@ export default function App() {
     setLobbyError(null);
     const cleaned = normalizeRoomCode(code);
     const stored = loadRoomSession();
+    const storedVar = loadVariantSession();
     sendWs({
       type: 'room:join',
       code: cleaned,
       playerName: playerName.trim() || 'Guest',
-      playerToken: stored?.code === cleaned ? stored.playerToken : playerToken || undefined,
+      playerToken:
+        stored?.code === cleaned
+          ? stored.playerToken
+          : storedVar?.code === cleaned
+          ? storedVar.playerToken
+          : playerToken || undefined,
     });
   };
 
@@ -381,9 +453,42 @@ export default function App() {
     setMode('ai');
   };
 
+  const handleStartVariant = (
+    variantId: ChessVariantId,
+    opponentMode: VariantOpponentMode,
+    preferredColor: PreferredColor
+  ) => {
+    if (opponentMode === 'online') {
+      setIsBusy(true);
+      setLobbyError(null);
+      setVariantError(null);
+      sendWs({
+        type: 'variant:create',
+        variant: variantId,
+        playerName: playerName.trim() || 'Player 1',
+        preferredColor,
+        playerToken: variantToken || undefined,
+      });
+      return;
+    }
+
+    const resolvedColor: PlayerColor =
+      preferredColor === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : preferredColor;
+    setVariantRoom(null);
+    setVariantError(null);
+    setActiveVariantId(variantId);
+    setVariantOpponentMode(opponentMode);
+    setVariantHumanColor(resolvedColor);
+    setShowCustomizer(false);
+    setMode('variant');
+  };
+
   const handleLeaveToLobby = () => {
     if (mode === 'room' && roomState) {
       sendWs({ type: 'room:leave', code: roomState.code });
+    }
+    if (mode === 'variant' && variantOpponentMode === 'online' && variantRoom) {
+      sendWs({ type: 'variant:leave', code: variantRoom.code });
     }
     if (mode === 'ai') {
       aiRunIdRef.current += 1;
@@ -391,8 +496,11 @@ export default function App() {
       aiEngineRef.current = null;
     }
     saveRoomSession(null);
+    saveVariantSession(null);
     setRoomState(null);
     setRoomError(null);
+    setVariantRoom(null);
+    setVariantError(null);
     setLobbyError(null);
     setAiError(null);
     setViewPly(null);
@@ -683,6 +791,7 @@ export default function App() {
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onStartAi={handleStartAi}
+          onStartVariant={handleStartVariant}
           onStartLocal={handleStartLocal}
           wsConnected={wsConnected}
           errorMessage={lobbyError}
@@ -706,6 +815,30 @@ export default function App() {
           </div>
         )}
       </>
+    );
+  }
+
+  if (mode === 'variant') {
+    return (
+      <VariantArena
+        variantId={activeVariantId}
+        opponentMode={variantOpponentMode}
+        humanColor2P={variantHumanColor}
+        playerName={playerName}
+        customization={customization}
+        onlineRoom={variantRoom}
+        onlineRole={variantRole}
+        wsConnected={wsConnected}
+        onlineError={variantError}
+        onSendVariantWs={sendWs}
+        onToggleSound={() =>
+          updateCustomization({
+            ...customization,
+            soundEnabled: !customization.soundEnabled,
+          })
+        }
+        onLeaveToLobby={handleLeaveToLobby}
+      />
     );
   }
 
