@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Palette, Play, Users, Hash, Crown, Cpu } from 'lucide-react';
+import { Palette, Play, Users, Hash, Crown, Cpu, Sparkles } from 'lucide-react';
 import {
   BOARD_THEMES,
   TIME_CONTROLS,
@@ -9,12 +9,19 @@ import {
 } from '../shared/chessTypes';
 import { AI_DIFFICULTIES, type AiDifficultyId } from '../shared/stockfishUci';
 import { normalizeRoomCode } from '../shared/chessLogic';
+import {
+  VARIANT_CATALOG,
+  isFourPlayerVariant,
+  type ChessVariantId,
+  type VariantOpponentMode,
+} from '../variants/variantTypes';
+import { VariantIconSvg } from './variants/VariantIcons';
 import { ChessBoard } from './ChessBoard';
 
 const PREVIEW_FEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
 
 interface LobbyScreenProps {
-  initialTab: 'create' | 'join' | 'ai';
+  initialTab: 'create' | 'join' | 'ai' | 'variants';
   initialRoomCode: string;
   playerName: string;
   onPlayerNameChange: (name: string) => void;
@@ -24,6 +31,11 @@ interface LobbyScreenProps {
   onCreateRoom: (preferredColor: PreferredColor, timeControl: TimeControlId) => void;
   onJoinRoom: (code: string) => void;
   onStartAi: (preferredColor: PreferredColor, difficulty: AiDifficultyId) => void;
+  onStartVariant: (
+    variantId: ChessVariantId,
+    opponentMode: VariantOpponentMode,
+    preferredColor: PreferredColor
+  ) => void;
   onStartLocal: () => void;
   wsConnected: boolean;
   errorMessage: string | null;
@@ -41,15 +53,18 @@ export function LobbyScreen({
   onCreateRoom,
   onJoinRoom,
   onStartAi,
+  onStartVariant,
   onStartLocal,
   wsConnected,
   errorMessage,
   isBusy,
 }: LobbyScreenProps) {
-  const [activeTab, setActiveTab] = useState<'create' | 'join' | 'ai'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'create' | 'join' | 'ai' | 'variants'>(initialTab);
   const [preferredColor, setPreferredColor] = useState<PreferredColor>('random');
   const [timeControl, setTimeControl] = useState<TimeControlId>('blitz_5_3');
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficultyId>('club');
+  const [selectedVariant, setSelectedVariant] = useState<ChessVariantId>('four_player');
+  const [variantOpponent, setVariantOpponent] = useState<VariantOpponentMode>('online');
   const [joinCode, setJoinCode] = useState(initialRoomCode);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -65,6 +80,8 @@ export function LobbyScreen({
           onCreateRoom(preferredColor, timeControl);
         } else if (activeTab === 'ai') {
           onStartAi(preferredColor, aiDifficulty);
+        } else if (activeTab === 'variants') {
+          onStartVariant(selectedVariant, variantOpponent, preferredColor);
         } else {
           const cleaned = normalizeRoomCode(joinCode);
           if (cleaned.length >= 4) onJoinRoom(cleaned);
@@ -73,7 +90,19 @@ export function LobbyScreen({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, preferredColor, timeControl, aiDifficulty, joinCode, onCreateRoom, onJoinRoom, onStartAi]);
+  }, [
+    activeTab,
+    preferredColor,
+    timeControl,
+    aiDifficulty,
+    selectedVariant,
+    variantOpponent,
+    joinCode,
+    onCreateRoom,
+    onJoinRoom,
+    onStartAi,
+    onStartVariant,
+  ]);
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,11 +205,11 @@ export function LobbyScreen({
             </div>
           </div>
 
-          {/* Segmented Tabs: Create Room, Join Code, Play AI */}
+          {/* Segmented Tabs: Create Room, Join Code, Play AI, Variants */}
           <div
             role="tablist"
             aria-label="Game mode"
-            className="grid grid-cols-3 gap-1 p-1 bg-[#1B1917] rounded-[6px] border border-white/10 mt-5 mb-5"
+            className="grid grid-cols-4 gap-1 p-1 bg-[#1B1917] rounded-[6px] border border-white/10 mt-5 mb-5"
           >
             <button
               type="button"
@@ -190,13 +219,13 @@ export function LobbyScreen({
                 setActiveTab('create');
                 setLocalError(null);
               }}
-              className={`py-2 px-2 rounded-[4px] text-xs sm:text-sm font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
+              className={`py-2 px-1.5 rounded-[4px] text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                 activeTab === 'create'
                   ? 'bg-[#36332E] text-white'
                   : 'text-[#A3A09B] hover:text-white'
               }`}
             >
-              <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <Users className="w-3.5 h-3.5 shrink-0 hidden sm:inline" aria-hidden="true" />
               Create
             </button>
             <button
@@ -207,13 +236,13 @@ export function LobbyScreen({
                 setActiveTab('join');
                 setLocalError(null);
               }}
-              className={`py-2 px-2 rounded-[4px] text-xs sm:text-sm font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
+              className={`py-2 px-1.5 rounded-[4px] text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                 activeTab === 'join'
                   ? 'bg-[#36332E] text-white'
                   : 'text-[#A3A09B] hover:text-white'
               }`}
             >
-              <Hash className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <Hash className="w-3.5 h-3.5 shrink-0 hidden sm:inline" aria-hidden="true" />
               Join Code
             </button>
             <button
@@ -224,14 +253,31 @@ export function LobbyScreen({
                 setActiveTab('ai');
                 setLocalError(null);
               }}
-              className={`py-2 px-2 rounded-[4px] text-xs sm:text-sm font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
+              className={`py-2 px-1.5 rounded-[4px] text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                 activeTab === 'ai'
                   ? 'bg-[#36332E] text-white'
                   : 'text-[#A3A09B] hover:text-white'
               }`}
             >
-              <Cpu className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <Cpu className="w-3.5 h-3.5 shrink-0 hidden sm:inline" aria-hidden="true" />
               Play AI
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'variants'}
+              onClick={() => {
+                setActiveTab('variants');
+                setLocalError(null);
+              }}
+              className={`py-2 px-1.5 rounded-[4px] text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
+                activeTab === 'variants'
+                  ? 'bg-[#36332E] text-white'
+                  : 'text-[#A3A09B] hover:text-white'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0 hidden sm:inline" aria-hidden="true" />
+              Variants
             </button>
           </div>
 
@@ -363,7 +409,7 @@ export function LobbyScreen({
                 {isBusy ? 'Joining Room…' : 'Join Room'}
               </button>
             </form>
-          ) : (
+          ) : activeTab === 'ai' ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -439,6 +485,133 @@ export function LobbyScreen({
               >
                 <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                 Start AI Match
+              </button>
+            </form>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setLocalError(null);
+                onStartVariant(selectedVariant, variantOpponent, preferredColor);
+              }}
+              className="flex flex-col gap-3"
+            >
+              {/* Scrollable List of the 7 Variants matching the attached photo */}
+              <div
+                role="listbox"
+                aria-label="Chess variants"
+                className="flex flex-col gap-2 max-h-[275px] overflow-y-auto pr-1"
+              >
+                {VARIANT_CATALOG.map((item) => {
+                  const isSelected = selectedVariant === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      data-variant-id={item.id}
+                      onClick={() => setSelectedVariant(item.id)}
+                      className={`w-full text-left p-2.5 rounded-[6px] border transition-colors flex items-center gap-3 ${
+                        isSelected
+                          ? 'bg-[#32302B] border-[#81B64C]'
+                          : 'bg-[#1F1D1A] border-white/10 hover:bg-[#2A2723]'
+                      }`}
+                    >
+                      <VariantIconSvg variant={item.id} className="w-10 h-10 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-bold text-white leading-tight">
+                          {item.name}
+                        </div>
+                        <div className="text-xs text-[#A3A09B] line-clamp-2 mt-0.5 leading-snug">
+                          {item.tagline}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Opponent & Color Options */}
+              <div className="flex flex-col gap-2 pt-0.5">
+                <div className="grid grid-cols-3 rounded-[5px] bg-[#1B1917] p-0.5 border border-white/10">
+                  {(
+                    [
+                      { id: 'online', label: 'Online' },
+                      { id: 'bot', label: 'vs Bot' },
+                      { id: 'pass_and_play', label: 'Local' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={variantOpponent === opt.id}
+                      onClick={() => setVariantOpponent(opt.id)}
+                      className={`py-1.5 text-xs font-semibold rounded-[4px] transition-colors whitespace-nowrap ${
+                        variantOpponent === opt.id
+                          ? 'bg-[#36332E] text-white'
+                          : 'text-[#9E9B97] hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {!isFourPlayerVariant(selectedVariant) &&
+                (variantOpponent === 'bot' || variantOpponent === 'online') ? (
+                  <div className="grid grid-cols-3 rounded-[5px] bg-[#1B1917] p-0.5 border border-white/10">
+                    {(
+                      [
+                        { id: 'random', label: 'Random' },
+                        { id: 'w', label: 'White' },
+                        { id: 'b', label: 'Black' },
+                      ] as const
+                    ).map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-pressed={preferredColor === c.id}
+                        onClick={() => setPreferredColor(c.id)}
+                        className={`py-1.5 text-xs font-semibold rounded-[4px] transition-colors whitespace-nowrap ${
+                          preferredColor === c.id
+                            ? 'bg-[#36332E] text-white'
+                            : 'text-[#9E9B97] hover:text-white'
+                        }`}
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-center text-[11px] text-[#9E9B97] bg-[#1B1917] rounded-[5px] border border-white/10 py-1.5 px-2 whitespace-nowrap">
+                    {isFourPlayerVariant(selectedVariant)
+                      ? variantOpponent === 'online'
+                        ? 'Online 4P Room (Up to 4 Players or Bots)'
+                        : variantOpponent === 'bot'
+                        ? 'You: Red vs 3 Bots'
+                        : '4 Seats Local Pass & Play'
+                      : 'White & Black Local Pass & Play'}
+                  </div>
+                )}
+              </div>
+
+              {visibleError && (
+                <p role="alert" className="text-xs font-medium text-[#F27474] bg-[#B33430]/20 border border-[#B33430]/40 rounded-[5px] px-3 py-2">
+                  {visibleError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                data-start="true"
+                disabled={variantOpponent === 'online' && isBusy}
+                className="w-full py-3 px-4 rounded-[6px] bg-[#81B64C] hover:bg-[#93C75D] disabled:opacity-60 text-[#141A0E] font-bold text-base shadow-[0_4px_0_#537B2C] active:translate-y-[1px] transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+                {variantOpponent === 'online'
+                  ? `Create ${VARIANT_CATALOG.find((v) => v.id === selectedVariant)?.name} Room`
+                  : `Play ${VARIANT_CATALOG.find((v) => v.id === selectedVariant)?.name}`}
               </button>
             </form>
           )}
